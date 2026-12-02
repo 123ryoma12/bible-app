@@ -180,6 +180,7 @@ const AppContent = memo(function AppContent() {
   // to re-render on every scroll event. Store them in refs and use a single
   // lightweight chromeState object only for the chrome component itself.
   const chromeVisibleRef = useRef(true);
+  const keepReaderHidden = useRef(false);
   const bottomChromeHeightRef = useRef(0);
   const [chromeState, setChromeState] = useState({ visible: true, height: 0 });
 
@@ -926,6 +927,7 @@ const AppContent = memo(function AppContent() {
               onOpenBooks={onOpenBooksForReader}
               onOpenHistory={onOpenHistoryForReader}
               onChromeChange={updateChromeVisible}
+              keepReaderHidden={keepReaderHidden}
               hasPrev={hasPrev}
               hasNext={hasNext}
               readerTabs={readerTabs}

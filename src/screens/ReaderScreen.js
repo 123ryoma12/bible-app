@@ -2,7 +2,6 @@ import React, { useRef, useCallback, useEffect, useState, useMemo, memo } from "
 import {
   View,
   Text,
-  ScrollView,
   TouchableOpacity,
   StyleSheet,
   PanResponder,
@@ -43,6 +42,7 @@ const ChapterView = memo(ChapterViewBase);
 const INFO_ICON_GLYPH = "ⓘ";
 
 const SWIPE_THRESHOLD = 50;
+const SWIPE_LIMIT = 80;
 // How far you must scroll down before the chrome hides (avoids twitchy hiding).
 const HIDE_SCROLL_DELTA = 12;
 // Upward fling speed (px per ms) that force-reveals the chrome.
@@ -66,6 +66,7 @@ export default function ReaderScreen({
   onOpenBooks,
   onOpenHistory,
   onChromeChange,
+  keepReaderHidden,
   hasPrev,
   hasNext,
   // Tab bar props – passed through from App
@@ -181,9 +182,13 @@ export default function ReaderScreen({
 
   // Local mirror of chrome visibility so the Reader's own footer can animate
   // in sync with the app-level tab bar.
-  const [chromeVisible, setChromeVisible] = useState(true);
-  const footerAnim = useRef(new Animated.Value(0)).current; // 0 shown, 1 hidden
-  const topBarAnim = useRef(new Animated.Value(0)).current;  // 0 shown, 1 hidden
+  const [chromeVisible, setChromeVisible] = useState(() => !keepReaderHidden.current);
+  const chromeVisibleRef = useRef(chromeVisible);
+  const swipeActive = useRef(false);
+  const [readyDirection, setReadyDirection] = useState(0);
+  const swipeOffset = useRef(new Animated.Value(0)).current;
+  const footerAnim = useRef(new Animated.Value(chromeVisible ? 0 : 1)).current; // 0 shown, 1 hidden
+  const topBarAnim = useRef(new Animated.Value(chromeVisible ? 0 : 1)).current;  // 0 shown, 1 hidden
   const lastOffset = useRef(0);
   // Measured footer height so the scroll content can reserve space for it -
   // this keeps the "Mark as Read" button clear of the footer at the end of
@@ -395,10 +400,6 @@ export default function ReaderScreen({
   // down). When true, scroll-based reveals (reaching top, reaching end, fast
   // upward fling) are suppressed — only another tap can restore the chrome.
   const hiddenByTap = useRef(false);
-  // Marking a chapter read advances to the next one. Keep an immersive reader
-  // hidden through that transition, including its scroll-to-top event.
-  const keepChromeHiddenOnNextChapter = useRef(false);
-
   const setChrome = useCallback(
     (next, { byTap = false } = {}) => {
       if (!next) {
@@ -408,6 +409,7 @@ export default function ReaderScreen({
         // Showing: clear the flag.
         hiddenByTap.current = false;
       }
+      chromeVisibleRef.current = next;
       setChromeVisible((prev) => (prev === next ? prev : next));
       onChromeChange?.(next);
     },
@@ -492,8 +494,8 @@ export default function ReaderScreen({
   // the screen persists across chapter changes we reset them explicitly.
   useEffect(() => {
     lastOffset.current = 0;
-    if (keepChromeHiddenOnNextChapter.current) {
-      keepChromeHiddenOnNextChapter.current = false;
+    if (keepReaderHidden.current) {
+      keepReaderHidden.current = false;
       hiddenByTap.current = true;
     } else {
       hiddenByTap.current = false;
@@ -502,7 +504,7 @@ export default function ReaderScreen({
     setSermonsOpen(false);
     setPopover({ visible: false, notes: [], anchorY: 0 });
     setInterlinearPopover({ visible: false, word: null, anchorY: 0 });
-  }, [book.id, chapterNumber, setChrome]);
+  }, [book.id, chapterNumber, setChrome, keepReaderHidden]);
 
   // Decide what scroll offset to restore whenever the chapter changes.
   // `initialScrollY` is the single source of truth: App.js resolves it from
@@ -637,6 +639,7 @@ export default function ReaderScreen({
         }, 300);
       }
 
+      if (swipeActive.current) return;
       if (referenceChromePinned.current) {
         setChrome(true);
         return;
@@ -700,17 +703,14 @@ export default function ReaderScreen({
     // Advance to the next chapter after marking read, when there is one.
     if (hasNext) {
       if (!chromeVisible) {
-        keepChromeHiddenOnNextChapter.current = true;
+        keepReaderHidden.current = true;
         hiddenByTap.current = true;
       }
       onNext();
     }
-  }, [book.id, chapterNumber, chromeVisible, hasNext, onNext]);
+  }, [book.id, chapterNumber, chromeVisible, hasNext, onNext, keepReaderHidden]);
 
-  // PanResponder is created once (useRef) so its callbacks would close over
-  // stale hasPrev/hasNext/onPrev/onNext values. Previously this was masked by
-  // the full remount on every chapter change. Now that the screen persists we
-  // use mutable refs so the handler always sees the latest values.
+  // Keep the gesture responder stable while navigation targets change.
   const hasPrevRef = useRef(hasPrev);
   const hasNextRef = useRef(hasNext);
   const onPrevRef = useRef(onPrev);
@@ -720,19 +720,57 @@ export default function ReaderScreen({
   useEffect(() => { onPrevRef.current = onPrev; }, [onPrev]);
   useEffect(() => { onNextRef.current = onNext; }, [onNext]);
 
-  const panResponder = useRef(
-    PanResponder.create({
+  const panResponder = useMemo(() => {
+    const releaseDirection = ({ dx, dy }) => {
+      if (Math.abs(dx) < SWIPE_THRESHOLD || Math.abs(dx) <= 1.5 * Math.abs(dy)) return 0;
+      if (dx < 0 && hasNextRef.current) return 1;
+      if (dx > 0 && hasPrevRef.current) return -1;
+      return 0;
+    };
+    const settle = () => {
+      setReadyDirection(0);
+      swipeActive.current = false;
+      Animated.timing(swipeOffset, {
+        toValue: 0,
+        duration: 140,
+        useNativeDriver: false,
+      }).start();
+    };
+    return PanResponder.create({
       onMoveShouldSetPanResponderCapture: (event, g) =>
         (Platform.OS !== "web" || event.nativeEvent.type === "touchmove") &&
         g.numberActiveTouches === 1 &&
         Math.abs(g.dx) > 12 && Math.abs(g.dx) > 1.5 * Math.abs(g.dy),
-      onPanResponderRelease: (_, g) => {
-        if (Math.abs(g.dx) <= 1.5 * Math.abs(g.dy)) return;
-        if (g.dx <= -SWIPE_THRESHOLD && hasNextRef.current) onNextRef.current?.();
-        else if (g.dx >= SWIPE_THRESHOLD && hasPrevRef.current) onPrevRef.current?.();
+      onPanResponderGrant: () => {
+        swipeActive.current = true;
+        swipeOffset.setValue(0);
       },
-    })
-  ).current;
+      onPanResponderMove: (_, gesture) => {
+        const { dx } = gesture;
+        setReadyDirection(releaseDirection(gesture));
+        const limitLeft = hasNextRef.current ? -SWIPE_LIMIT : 0;
+        const limitRight = hasPrevRef.current ? SWIPE_LIMIT : 0;
+        swipeOffset.setValue(Math.max(limitLeft, Math.min(dx, limitRight)));
+      },
+      onPanResponderTerminate: settle,
+      onPanResponderRelease: (_, gesture) => {
+        const direction = releaseDirection(gesture);
+        if (!direction) {
+          settle();
+          return;
+        }
+        setReadyDirection(0);
+        swipeActive.current = false;
+        swipeOffset.setValue(0);
+        if (!chromeVisibleRef.current) {
+          keepReaderHidden.current = true;
+          hiddenByTap.current = true;
+        }
+        if (direction === 1) onNextRef.current();
+        else onPrevRef.current();
+      },
+    });
+  }, [keepReaderHidden, swipeOffset]);
 
   // Memoized so scroll-driven re-renders (chromeVisible toggling) don't create
   // new style objects on every frame. Only recalculates when layout metrics change.
@@ -758,9 +796,40 @@ export default function ReaderScreen({
     >
       <StatusBar hidden={!chromeVisible} animated translucent />
       <View style={styles.readerViewport} {...(isIntro ? {} : panResponder.panHandlers)}>
-        <ScrollView
+        {!isIntro && [-1, 1].map((direction) => {
+          const forward = direction === 1;
+          if (forward ? !hasNext : !hasPrev) return null;
+          const ready = readyDirection === direction;
+          const number = chapterNumber + direction;
+          const intro = number < 1 || number > book.chapterCount;
+          return (
+            <Animated.View key={direction} pointerEvents="none" accessible={false}
+              accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+              style={[styles.swipePreview, {
+                [forward ? "right" : "left"]: 4,
+                opacity: swipeOffset.interpolate({
+                  inputRange: forward ? [-SWIPE_THRESHOLD, 0] : [0, SWIPE_THRESHOLD],
+                  outputRange: forward ? [1, 0] : [0, 1],
+                  extrapolate: "clamp",
+                }),
+              }]}
+            >
+              <View style={[styles.swipeSquare, {
+                borderColor: colors.accent,
+                backgroundColor: ready ? colors.accent : colors.background,
+              }]}>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={[
+                  styles.swipeNumber,
+                  { color: ready ? colors.accentContrast : colors.text },
+                ]}>{intro ? "Intro" : number}</Text>
+              </View>
+            </Animated.View>
+          );
+        })}
+        <Animated.ScrollView
           ref={scrollRef}
           style={[
+            { backgroundColor: colors.background, transform: [{ translateX: swipeOffset }] },
             scrollReady ? styles.scrollViewReady : styles.scrollViewHidden,
             Platform.OS === "web" && !isIntro && styles.chapterTouchAction,
           ]}
@@ -871,7 +940,7 @@ export default function ReaderScreen({
               </Text>
             </TouchableOpacity>
           )}
-        </ScrollView>
+        </Animated.ScrollView>
       </View>
 
       {/* Reading appearance + version selector. Slides up out of view while
@@ -1055,7 +1124,16 @@ export default function ReaderScreen({
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scrollContent: {},
-  readerViewport: { flex: 1 },
+  readerViewport: { flex: 1, overflow: "hidden" },
+  swipePreview: {
+    position: "absolute", top: 0, bottom: 0,
+    alignItems: "center", justifyContent: "center",
+  },
+  swipeSquare: {
+    width: 44, height: 44, borderWidth: 2, borderRadius: 5,
+    justifyContent: "center", alignItems: "center",
+  },
+  swipeNumber: { fontSize: 18, fontWeight: "600" },
   chapterTouchAction: { touchAction: "pan-y pinch-zoom" },
   scrollViewReady: { flex: 1, opacity: 1 },
   scrollViewHidden: { flex: 1, opacity: 0 },
