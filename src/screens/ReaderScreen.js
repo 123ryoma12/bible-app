@@ -5,6 +5,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   PanResponder,
+  ScrollView,
   Animated,
   StatusBar,
   Platform,
@@ -184,7 +185,7 @@ export default function ReaderScreen({
   // in sync with the app-level tab bar.
   const [chromeVisible, setChromeVisible] = useState(() => !keepReaderHidden.current);
   const chromeVisibleRef = useRef(chromeVisible);
-  const swipeActive = useRef(false);
+  const [swipeActive, setSwipeActive] = useState(false);
   const [readyDirection, setReadyDirection] = useState(0);
   const swipeOffset = useRef(new Animated.Value(0)).current;
   const footerAnim = useRef(new Animated.Value(chromeVisible ? 0 : 1)).current; // 0 shown, 1 hidden
@@ -639,7 +640,7 @@ export default function ReaderScreen({
         }, 300);
       }
 
-      if (swipeActive.current) return;
+      if (swipeActive) return;
       if (referenceChromePinned.current) {
         setChrome(true);
         return;
@@ -672,7 +673,7 @@ export default function ReaderScreen({
         setChrome(false, { byTap: false });
       }
     },
-    [setChrome, onScrollPositionChange]
+    [setChrome, onScrollPositionChange, swipeActive]
   );
 
   const toggleChrome = useCallback(() => {
@@ -729,7 +730,7 @@ export default function ReaderScreen({
     };
     const settle = () => {
       setReadyDirection(0);
-      swipeActive.current = false;
+      setSwipeActive(false);
       Animated.timing(swipeOffset, {
         toValue: 0,
         duration: 140,
@@ -742,7 +743,7 @@ export default function ReaderScreen({
         g.numberActiveTouches === 1 &&
         Math.abs(g.dx) > 12 && Math.abs(g.dx) > 1.5 * Math.abs(g.dy),
       onPanResponderGrant: () => {
-        swipeActive.current = true;
+        setSwipeActive(true);
         swipeOffset.setValue(0);
       },
       onPanResponderMove: (_, gesture) => {
@@ -760,7 +761,7 @@ export default function ReaderScreen({
           return;
         }
         setReadyDirection(0);
-        swipeActive.current = false;
+        setSwipeActive(false);
         swipeOffset.setValue(0);
         if (!chromeVisibleRef.current) {
           keepReaderHidden.current = true;
@@ -826,10 +827,11 @@ export default function ReaderScreen({
             </Animated.View>
           );
         })}
-        <Animated.ScrollView
+        <ScrollView
           ref={scrollRef}
+          scrollEnabled={!swipeActive}
+          directionalLockEnabled
           style={[
-            { backgroundColor: colors.background, transform: [{ translateX: swipeOffset }] },
             scrollReady ? styles.scrollViewReady : styles.scrollViewHidden,
             Platform.OS === "web" && !isIntro && styles.chapterTouchAction,
           ]}
@@ -940,7 +942,7 @@ export default function ReaderScreen({
               </Text>
             </TouchableOpacity>
           )}
-        </Animated.ScrollView>
+        </ScrollView>
       </View>
 
       {/* Reading appearance + version selector. Slides up out of view while
@@ -1126,6 +1128,7 @@ const styles = StyleSheet.create({
   scrollContent: {},
   readerViewport: { flex: 1, overflow: "hidden" },
   swipePreview: {
+    zIndex: 1,
     position: "absolute", top: 0, bottom: 0,
     alignItems: "center", justifyContent: "center",
   },
