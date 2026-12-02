@@ -722,9 +722,12 @@ export default function ReaderScreen({
 
   const panResponder = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) =>
-        Math.abs(g.dx) > 20 && Math.abs(g.dx) > Math.abs(g.dy),
+      onMoveShouldSetPanResponderCapture: (event, g) =>
+        (Platform.OS !== "web" || event.nativeEvent.type === "touchmove") &&
+        g.numberActiveTouches === 1 &&
+        Math.abs(g.dx) > 12 && Math.abs(g.dx) > 1.5 * Math.abs(g.dy),
       onPanResponderRelease: (_, g) => {
+        if (Math.abs(g.dx) <= 1.5 * Math.abs(g.dy)) return;
         if (g.dx <= -SWIPE_THRESHOLD && hasNextRef.current) onNextRef.current?.();
         else if (g.dx >= SWIPE_THRESHOLD && hasPrevRef.current) onPrevRef.current?.();
       },
@@ -754,118 +757,122 @@ export default function ReaderScreen({
       edges={["left", "right"]}
     >
       <StatusBar hidden={!chromeVisible} animated translucent />
-      <ScrollView
-        ref={scrollRef}
-        style={scrollReady ? styles.scrollViewReady : styles.scrollViewHidden}
-        contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={contentContainerStyle}
-        onScroll={handleScroll}
-        onScrollBeginDrag={handleUserScroll}
-        onTouchMove={handleUserScroll}
-        {...(Platform.OS === 'web' ? {
-          onWheel: handleUserScroll,
-          onKeyDown: (event) => {
-            if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) handleUserScroll();
-          },
-        } : {})}
-        onTouchStart={Platform.OS === "android" ? captureReaderTouch : undefined}
-        scrollEventThrottle={16}
-        onContentSizeChange={handleContentSizeChange}
-        {...(isIntro || Platform.OS === "web" ? {} : panResponder.panHandlers)}
-      >
-        {isIntro ? (
-          <TouchableOpacity activeOpacity={1} onPress={toggleChrome}>
-            {introInfo ? <BookIntroView
-              book={book}
-              info={introInfo}
-              onOpenChapter={onOpenChapterOne}
-              scrollRef={scrollRef}
-              onSectionRefs={handleIntroSectionRefs}
-            /> : (
-              <Text style={{ color: colors.secondaryText, textAlign: "center", padding: 24 }}>
-                {introLoad.bookId === book.id && introLoad.error
-                  ? "Couldn't load this book introduction."
-                  : "Loading introduction…"}
-              </Text>
-            )}
-          </TouchableOpacity>
-        ) : (
-          /* Tapping the reading area toggles the chrome (immersive reading). */
-          <TouchableOpacity activeOpacity={1} onPress={toggleChrome}>
-            {/* Non-interactive page heading (the tappable version lives in the
-                footer pill). Purely decorative, so it is not a button. */}
-            <View style={styles.chapterHeading}>
-              <Text
-                style={[
-                  styles.chapterHeadingBook,
-                  { color: colors.text, fontFamily: readingFont(readingFontKey, "bold") },
-                ]}
-              >
-                {book.name}
-              </Text>
-              <View style={styles.chapterHeadingNumberRow}>
+      <View style={styles.readerViewport} {...(isIntro ? {} : panResponder.panHandlers)}>
+        <ScrollView
+          ref={scrollRef}
+          style={[
+            scrollReady ? styles.scrollViewReady : styles.scrollViewHidden,
+            Platform.OS === "web" && !isIntro && styles.chapterTouchAction,
+          ]}
+          contentInsetAdjustmentBehavior="never"
+          contentContainerStyle={contentContainerStyle}
+          onScroll={handleScroll}
+          onScrollBeginDrag={handleUserScroll}
+          onTouchMove={handleUserScroll}
+          {...(Platform.OS === 'web' ? {
+            onWheel: handleUserScroll,
+            onKeyDown: (event) => {
+              if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) handleUserScroll();
+            },
+          } : {})}
+          onTouchStart={Platform.OS === "android" ? captureReaderTouch : undefined}
+          scrollEventThrottle={16}
+          onContentSizeChange={handleContentSizeChange}
+        >
+          {isIntro ? (
+            <TouchableOpacity activeOpacity={1} onPress={toggleChrome}>
+              {introInfo ? <BookIntroView
+                book={book}
+                info={introInfo}
+                onOpenChapter={onOpenChapterOne}
+                scrollRef={scrollRef}
+                onSectionRefs={handleIntroSectionRefs}
+              /> : (
+                <Text style={{ color: colors.secondaryText, textAlign: "center", padding: 24 }}>
+                  {introLoad.bookId === book.id && introLoad.error
+                    ? "Couldn't load this book introduction."
+                    : "Loading introduction…"}
+                </Text>
+              )}
+            </TouchableOpacity>
+          ) : (
+            /* Tapping the reading area toggles the chrome (immersive reading). */
+            <TouchableOpacity activeOpacity={1} onPress={toggleChrome}>
+              {/* Non-interactive page heading (the tappable version lives in the
+                  footer pill). Purely decorative, so it is not a button. */}
+              <View style={styles.chapterHeading}>
                 <Text
                   style={[
-                    styles.chapterHeadingNumber,
-                    { color: colors.accent, fontFamily: readingFont(readingFontKey, "semiBold") },
+                    styles.chapterHeadingBook,
+                    { color: colors.text, fontFamily: readingFont(readingFontKey, "bold") },
                   ]}
                 >
-                  Chapter {chapterNumber}
+                  {book.name}
                 </Text>
-                {headingNote && verseNotesActive ? (
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e.stopPropagation?.();
-                      const y = e.nativeEvent?.pageY;
-                      openNotePopover([headingNote], Number.isFinite(y) ? { top: y, bottom: y } : null);
-                    }}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    activeOpacity={0.6}
+                <View style={styles.chapterHeadingNumberRow}>
+                  <Text
+                    style={[
+                      styles.chapterHeadingNumber,
+                      { color: colors.accent, fontFamily: readingFont(readingFontKey, "semiBold") },
+                    ]}
                   >
-                    <Text style={[styles.headingNoteIcon, { color: colors.accent }]}>
-                      {INFO_ICON_GLYPH}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
+                    Chapter {chapterNumber}
+                  </Text>
+                  {headingNote && verseNotesActive ? (
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        const y = e.nativeEvent?.pageY;
+                        openNotePopover([headingNote], Number.isFinite(y) ? { top: y, bottom: y } : null);
+                      }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      activeOpacity={0.6}
+                    >
+                      <Text style={[styles.headingNoteIcon, { color: colors.accent }]}>
+                        {INFO_ICON_GLYPH}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                <View style={[styles.chapterHeadingRule, { backgroundColor: colors.border }]} />
               </View>
-              <View style={[styles.chapterHeadingRule, { backgroundColor: colors.border }]} />
-            </View>
 
-            {!chapterReady ? (
-              <Text style={{ color: colors.secondaryText, textAlign: "center", padding: 24 }}>
-                {chapterLoad.key === chapterLoadKey && chapterLoad.error
-                  ? "Couldn't load this chapter."
-                  : "Loading chapter…"}
+              {!chapterReady ? (
+                <Text style={{ color: colors.secondaryText, textAlign: "center", padding: 24 }}>
+                  {chapterLoad.key === chapterLoadKey && chapterLoad.error
+                    ? "Couldn't load this chapter."
+                    : "Loading chapter…"}
+                </Text>
+              ) : <ChapterView
+                chapter={chapter}
+                targetVerse={targetVerse}
+                onVerseAnchor={handleVerseAnchor}
+                noteVerses={verseNotesByVerse}
+                onNotePress={handleNotePress}
+                interlinearChapter={interlinearChapter}
+                onWordPress={handleWordPress}
+                onToggleVerseInterlinear={handleToggleVerseInterlinear}
+              />}
+            </TouchableOpacity>
+          )}
+
+          {/* End-of-chapter action — only for real chapters, not intro. */}
+          {!isIntro && chapter && (
+            <TouchableOpacity
+              style={[
+                styles.markReadBtn,
+                { backgroundColor: colors.accent, borderColor: colors.accentBorder },
+              ]}
+              onPress={handleMarkRead}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.markReadText, { color: colors.accentContrast }]}>
+                Mark as Read
               </Text>
-            ) : <ChapterView
-              chapter={chapter}
-              targetVerse={targetVerse}
-              onVerseAnchor={handleVerseAnchor}
-              noteVerses={verseNotesByVerse}
-              onNotePress={handleNotePress}
-              interlinearChapter={interlinearChapter}
-              onWordPress={handleWordPress}
-              onToggleVerseInterlinear={handleToggleVerseInterlinear}
-            />}
-          </TouchableOpacity>
-        )}
-
-        {/* End-of-chapter action — only for real chapters, not intro. */}
-        {!isIntro && chapter && (
-          <TouchableOpacity
-            style={[
-              styles.markReadBtn,
-              { backgroundColor: colors.accent, borderColor: colors.accentBorder },
-            ]}
-            onPress={handleMarkRead}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.markReadText, { color: colors.accentContrast }]}>
-              Mark as Read
-            </Text>
-          </TouchableOpacity>
-        )}
-      </ScrollView>
+            </TouchableOpacity>
+          )}
+        </ScrollView>
+      </View>
 
       {/* Reading appearance + version selector. Slides up out of view while
           scrolling down, reveals on scroll-up / at top / at bottom — same
@@ -1048,6 +1055,8 @@ export default function ReaderScreen({
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scrollContent: {},
+  readerViewport: { flex: 1 },
+  chapterTouchAction: { touchAction: "pan-y pinch-zoom" },
   scrollViewReady: { flex: 1, opacity: 1 },
   scrollViewHidden: { flex: 1, opacity: 0 },
   chapterHeading: {
